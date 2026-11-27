@@ -1,10 +1,7 @@
--- SCRIPT DDL - Sistema SAID
-
 CREATE DATABASE said_db;
 
 \c said_db;
 
--- DOMÍNIOS
 CREATE DOMAIN d_cpf AS VARCHAR(11)
 CHECK (VALUE ~ '^[0-9]{11}$');
 
@@ -23,8 +20,6 @@ CHECK (VALUE ~ '^\([0-9]{2}\) ?[0-9]{4}-[0-9]{4}$');
 CREATE DOMAIN d_cnpj AS VARCHAR(14)
 CHECK (VALUE ~'^[0-9]{14}$');
 
-
--- ENUMS
 CREATE TYPE status_ativo AS ENUM ('ATIVO','INATIVO');
 
 CREATE TYPE status_venda AS ENUM ('FECHADA','CANCELADA','EM ABERTO');
@@ -35,17 +30,17 @@ CREATE TYPE status_sessao AS ENUM ('ABERTO','FECHADO');
 
 CREATE TYPE tipo_conta AS ENUM ('CAIXA','CAIXA GERAL', 'BANCO', 'SUBCAIXA', 'COFRE');
 
-CREATE TYPE tipo_pagamento AS ENUM 
+CREATE TYPE tipo_pagamento AS ENUM
 ('DINHEIRO','CHEQUE','DEPÓSITO',
 'CARTÃO DE CRÉDITO','CARTÃO DE DÉBITO',
 'BOLETO BANCÁRIO','VALE REFEIÇÃO',
 'VALE COMBUSTÍVEL','VALE PRESENTE',
-'OUTROS','CRÉDITO LOJA'
-);
+'OUTROS','CRÉDITO LOJA');
 
 CREATE TYPE atalhos_teclado AS ENUM ('A','B','C','D','E','F','G','H','I','J','X','W');
 
--- TABELAS SEM FOREIGN KEY
+-- Tabelas sem foreign key
+
 CREATE TABLE contas(
     cod_conta SERIAL PRIMARY KEY,
     descricao VARCHAR(40) NOT NULL,
@@ -56,7 +51,7 @@ CREATE TABLE contas(
 CREATE TABLE formas_pagamento (
     cod_pagamento SERIAL PRIMARY KEY,
     descricao VARCHAR(15) NOT NULL,
-    tipo tipo_pagamento NOT NULL,
+    tipo tipo_pagamento NOT NULL UNIQUE,
     status status_ativo DEFAULT 'ATIVO',
     taxa_cartao DECIMAL(4,2),
     maximo_parcelas INTEGER,
@@ -70,7 +65,7 @@ CREATE TABLE funcionarios(
     nome VARCHAR(40) NOT NULL,
     email d_email NOT NULL,
     celular d_celular NOT NULL,
-    cpf d_cpf,
+    cpf d_cpf NOT NULL,
     cargo VARCHAR(15) NOT NULL,
     status status_ativo NOT NULL,
     logradouro VARCHAR(100) NOT NULL,
@@ -100,7 +95,13 @@ CREATE TABLE clientes (
     numero INTEGER NOT NULL,
     complemento VARCHAR(40),
     cidade VARCHAR(40),
-    estado CHAR(2)
+    estado CHAR(2),
+    CONSTRAINT c_identificacao_cliente
+    CHECK (
+        (pessoa_fiscal = 'PF' AND cpf IS NOT NULL AND cnpj IS NULL)
+        OR
+        (pessoa_fiscal = 'PJ' AND cnpj IS NOT NULL AND cpf IS NULL)
+    )
 );
 
 CREATE TABLE fornecedores (
@@ -116,7 +117,13 @@ CREATE TABLE fornecedores (
     numero INTEGER NOT NULL,
     complemento VARCHAR(40),
     cidade VARCHAR(40),
-    estado CHAR(2)
+    estado CHAR(2),
+    CONSTRAINT c_identificacao_fornecedor
+    CHECK (
+        (pessoa_fiscal = 'PF' AND cpf IS NOT NULL AND cnpj IS NULL)
+        OR
+        (pessoa_fiscal = 'PJ' AND cnpj IS NOT NULL AND cpf IS NULL)
+    )
 );
 
 CREATE TABLE marcas (
@@ -134,7 +141,16 @@ CREATE TABLE grupos (
     nome VARCHAR(20) NOT NULL
 );
 
--- TABELAS COM FOREIGN KEY
+-- Tabelas com foreign key
+
+CREATE TABLE operadores (
+    id_operador SERIAL PRIMARY KEY,
+    nome VARCHAR(40) NOT NULL,
+    comissao INTEGER NOT NULL,
+    status status_ativo NOT NULL,
+    id_funcionario INTEGER NOT NULL REFERENCES funcionarios(id_funcionario)
+);
+
 CREATE TABLE recibos(
     cod_recibo SERIAL PRIMARY KEY,
     valor_extenso VARCHAR(50),
@@ -144,17 +160,6 @@ CREATE TABLE recibos(
     assunto_referente VARCHAR(150),
     id_operador INTEGER NOT NULL REFERENCES operadores(id_operador)
 );
-
-CREATE TABLE operadores (
-    id_operador SERIAL PRIMARY KEY,
-    nome VARCHAR(40) NOT NULL,
-    comissao INTEGER NOT NULL,
-    status status_ativo NOT NULL,
-    id_funcionario INTEGER NOT NULL REFERENCES funcionarios(id_funcionario)
-); -- quando excluir um vendedor, ele não pode sumir da tabela de VENDAS e nem quando excluir uma venda, o vendedor não pode sumir
--- deixei o status_ativo em vendedor porque caso ele entre de férias, é bom que ele saia da lista de opções no PDV. 
--- ou então se ele for afastado, etc.
-
 
 CREATE TABLE planos_contas(
     cod_plano_conta SERIAL PRIMARY KEY,
@@ -208,20 +213,20 @@ CREATE TABLE orcamentos(
     celular d_celular NOT NULL,
     telefone_fixo d_telefone_fixo,
     valor_total DECIMAL(10,2),
-    forma_paga INTEGER REFERENCES formas_pagamento(cod_pagamento) ON DELETE SET NULL,
+    forma_paga INTEGER REFERENCES formas_pagamento(cod_pagamento),
     id_vendedor INTEGER NOT NULL REFERENCES vendedores(id_vendedor)
 );
 
 CREATE TABLE itens_orcamento(
-    cod_item INTEGER PRIMARY KEY,
+    cod_item SERIAL PRIMARY KEY,
     nome_produto VARCHAR(150) NOT NULL,
     preco_unitario DECIMAL(10,2) NOT NULL,
     quantidade INTEGER NOT NULL,
-    desconto_item DECIMAL(10,2) NOT NULL, 
+    desconto_item DECIMAL(5,2) NOT NULL,
     subtotal DECIMAL(10,2) NOT NULL,
     cod_produto INTEGER REFERENCES PRODUTOS (cod_produto) ON DELETE SET NULL,
     cod_orcamento INTEGER NOT NULL REFERENCES ORCAMENTOS (cod_orcamento) ON DELETE CASCADE,
-    CONSTRAINT c_produto_orcamento UNIQUE (cod_produto, cod_orcamento)    
+    CONSTRAINT c_produto_orcamento UNIQUE (cod_produto, cod_orcamento)
 );
 
 CREATE TABLE caixa_geral(
@@ -235,12 +240,21 @@ CREATE TABLE sessoes_caixa(
     data_abertura TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     data_fechamento TIMESTAMP,
     valor_abertura DECIMAL(10,2),
+    valor_atual DECIMAL(10,2),
     valor_fechamento_declarado DECIMAL(10,2),
     valor_fechamento_calculado DECIMAL(10,2),
     diferenca DECIMAL(10,2),
     status_sessao status_sessao DEFAULT 'ABERTO',
     id_operador INTEGER NOT NULL REFERENCES operadores(id_operador),
-    cod_caixa INTEGER NOT NULL REFERENCES caixa_geral(cod_caixa)    
+    cod_caixa INTEGER NOT NULL REFERENCES caixa_geral(cod_caixa)
+);
+
+CREATE TABLE movimentacoes_caixa(
+    cod_movimentacao SERIAL PRIMARY KEY,
+    descricao VARCHAR(30),
+    valor DECIMAL(10,2),
+    cod_plano_conta INTEGER NOT NULL REFERENCES planos_contas(cod_plano_conta),
+    cod_sessao_caixa INTEGER NOT NULL REFERENCES sessoes_caixa(cod_sessao)
 );
 
 CREATE TABLE vendas (
@@ -249,187 +263,119 @@ CREATE TABLE vendas (
     status_venda status_venda NOT NULL,
     nome_cliente VARCHAR(40) NOT NULL,
     nome_vendedor VARCHAR(40) NOT NULL,
-    desconto_geral DECIMAL (10,2),
-    valor_total DECIMAL (10,2),
-    forma_paga INTEGER REFERENCES formas_pagamento(cod_pagamento) ON DELETE SET NULL,
+    desconto_geral DECIMAL (5,2),
+    valor_total DECIMAL(10,2),
+    forma_paga INTEGER REFERENCES formas_pagamento(cod_pagamento),
     cod_sessao INTEGER NOT NULL REFERENCES sessoes_caixa(cod_sessao),
     id_cliente INTEGER REFERENCES clientes(id_cliente) ON DELETE SET NULL,
     id_vendedor INTEGER REFERENCES vendedores(id_vendedor) ON DELETE SET NULL
-); -- Explicação sobre as colunas nome_cliente e nome_vendedor: observei que caso haja a exclusão do registro
--- de um vendedor ou cliente, a tabela vendas pode ficar com os campos id_cliente e id_vendedor desfalcados. 
--- Para solucionar isso e permitir a exclusão (o que pode evitar um acumulo desnecessário de 
---armazenamento, diferente do caso de utilizar apenas um campo de STATUS em cada tabela), 
---eu adicionei os campos nome_vendedor e nome_cliente para preservar esses dados que 
---são importantes para o registro de venda.    
+);
 
 CREATE TABLE itens_venda (
     cod_item SERIAL PRIMARY KEY,
     nome_produto VARCHAR(150) NOT NULL,
     preco_unitario DECIMAL(10,2) NOT NULL,
     quantidade INTEGER NOT NULL,
-    desconto_item DECIMAL(10,2) NOT NULL, 
+    desconto_item DECIMAL(5,2) NOT NULL,
     subtotal DECIMAL(10,2) NOT NULL,
     cod_produto INTEGER REFERENCES produtos(cod_produto) ON DELETE SET NULL,
     cod_venda INTEGER NOT NULL REFERENCES vendas(cod_venda) ON DELETE CASCADE,
     CONSTRAINT c_produto_venda UNIQUE (cod_produto, cod_venda)
 );
--- É PRECISO GERAR UMA CHAVE ÚNICA ENTRE PRODUTO E CÓDIGO DA VENDA PARA NÃO HAVER DUPLICAÇÃO DO ITEM DA VENDA
--- Ás vezes quando fazemos uma compra, a nota de conferência/fiscal vem com itens duplicados. Então para evitar isso
--- é preciso garantir que o par id_produto e cod_venda sejam únicos na tabela ITENS_VENDAS
 
--- CONSULTAS
+CREATE TABLE pagamentos_venda(
+    cod_pagamento SERIAL PRIMARY KEY,
+    valor_pago DECIMAL(10,2),
+    cod_venda INTEGER NOT NULL REFERENCES vendas(cod_venda) ON DELETE CASCADE,
+    forma_paga INTEGER NOT NULL REFERENCES formas_pagamento(cod_pagamento),
+    CONSTRAINT c_venda_pagamento UNIQUE (forma_paga,cod_venda)
+);
 
--- 1- Todas os pedidos de um cliente x em determinado período de tempo, de forma decrescente
-SELECT c.nome, v.id_cliente, v.status_venda, v.data_venda
+-- Consultas
+
+SELECT v.id_cliente, c.nome, v.data_hora
 FROM clientes c
 JOIN vendas v
-ON c.id_cliente = v.id_cliente
+ ON c.id_cliente = v.id_cliente
 WHERE v.status_venda = 'FECHADA'
 AND c.nome = 'Claúdio Gusmão Filho'
-AND v.data_venda BETWEEN '2025-01-02' AND '2026-01-02';
+AND v.data_hora BETWEEN '2025-01-02' AND '2026-01-02';
 
--- 2 - Quais os clientes com maior valor total (em R$) de vendas em um determinado período?
-SELECT c.nome, v.id_cliente, v.status_venda, iv.subtotal, v.data_venda
+SELECT v.id_cliente, c.nome, SUM(iv.subtotal) AS valor_total
 FROM clientes c
-join vendas v
-on c.id_cliente = v.id_cliente 
-join itens_venda iv
-on v.id_venda = iv.id_venda
-where v.status_venda = 'FECHADA'
-and v.data_venda between '2025-01-01' and '2026-12-30'
-order by iv.subtotal desc;
-
--- 3 - -- Quais os dados básicos de cada operador e a quantidade de vendas que já registrou?
-SELECT op.id_operador, op.nome, COUNT(v.id_venda) AS quantidade_vendas
-FROM operadores op
-JOIN sessoes_caixa sc 
-ON op.id_operador = sc.id_operador
 JOIN vendas v
-ON sc.cod_sessao = v.cod_sessao
+    ON c.id_cliente = v.id_cliente
+JOIN itens_venda iv
+    ON v.cod_venda = iv.cod_venda
+WHERE v.status_venda = 'FECHADA'
+AND v.data_hora BETWEEN '2025-01-01' AND '2026-12-30'
+GROUP BY c.nome, v.id_cliente
+ORDER BY valor_total DESC;
+
+SELECT op.id_operador, op.nome, COUNT(v.cod_venda) AS quantidade_vendas
+FROM operadores op
+JOIN sessoes_caixa sc
+    ON op.id_operador = sc.id_operador
+JOIN vendas v
+    ON sc.cod_sessao = v.cod_sessao
 GROUP BY op.id_operador, op.nome;
 
--- 4 - Quais os produtos de cada venda e os seus fornecedores? 
-SELECT iv.id_venda, p.cod_produto, p.descricao, f.nome
+SELECT iv.cod_venda, p.cod_produto, p.descricao, f.nome
 FROM itens_venda iv
 JOIN produtos p
-ON iv.cod_produto = p.cod_produto
+    ON iv.cod_produto = p.cod_produto
 JOIN fornecedores f
-ON p.id_fornecedor = f.id_fornecedor;
+    ON p.id_fornecedor = f.id_fornecedor;
 
--- 5 - Quais os produtos com maior índice de compras?
 SELECT p.cod_produto, p.descricao, SUM(iv.quantidade) AS quantidade_total
 FROM produtos p
 JOIN itens_venda iv
-ON p.cod_produto = iv.cod_produto
+    ON p.cod_produto = iv.cod_produto
+JOIN vendas v
+    ON iv.cod_venda = v.cod_venda
+WHERE v.status_venda = 'FECHADA'
 GROUP BY p.cod_produto, p.descricao
 ORDER BY quantidade_total DESC;
 
--- VIEWS
+-- Views
 
--- 1 - A view comissoes_vendedores seleciona dados básicos dos vendedores e suas comissões de acordo
---com as vendas em que teve participação, do maior para o menor (decrescente). A View inclui um cálculo do valor 
---de comissão cadastrado no perfil do vendedor, em cima do montate total da venda em que há o registro de seu id_vendedor.
-CREATE VIEW comissoes_vendedores AS 
-SELECT vend.id_vendedor, vend.nome_vendedor, v.cod_venda, SUM(v.valor_total) AS montante_vendas, 
-vend.comissao_a_vista, '%' AS operador_comissao, SUM(v.valor_total) * (vend.comissao_a_vista/100.0) as comissao_total
-FROM vendedores vend 
+CREATE VIEW comissoes_vendedores AS
+SELECT vend.id_vendedor, vend.nome_vendedor, v.cod_venda, v.valor_total AS montante_vendas,
+vend.comissao_a_vista, '%' AS operador_comissao, v.valor_total * (vend.comissao_a_vista/100.0) as comissao_total
+FROM vendedores vend
 INNER JOIN vendas v
-ON vend.id_vendedor = v.id_vendedor 
-GROUP BY vend.id_vendedor, vend.nome_vendedor, v.cod_venda, vend.comissao_a_vista, operador_comissao
-ORDER BY montante_vendas DESC;
+    ON vend.id_vendedor = v.id_vendedor;
 
--- 2 --- A View sessoes_operadores serve para apresentar as sessões iniciadas e os seus respectivos operadores. 
--- A fim de fornecer dados para auditoria do fluxo de caixa e identificar quem era o responsável pelo caixa
--- caso haja algum incosistência entre o valor de abertura de caixa, o valor declarado e o valor calculado. 
 CREATE VIEW sessoes_operadores AS
-SELECT s.cod_caixa, s.cod_sessao, s.id_operador, o.nome, 
+SELECT s.cod_caixa, s.cod_sessao, s.id_operador, o.nome,
 s.valor_fechamento_declarado, s.valor_fechamento_calculado, s.diferenca, s.data_abertura,
 s.data_fechamento
 FROM sessoes_caixa s
 JOIN caixa_geral c
-ON s.cod_caixa = c.cod_caixa
+    ON s.cod_caixa = c.cod_caixa
 JOIN operadores o
-ON o.id_operador = s.id_operador;
+    ON o.id_operador = s.id_operador;
 
--- 3 - A view vendas_detalhadas fornece um relatório mais detalhado sobre uma venda. Além de seus dados básicos, 
--- é apresentado o vendedor, o nome do cliente e o caixa em que foi efetuada. 
 CREATE VIEW vendas_detalhadas AS
-SELECT v.cod_venda, v.status_venda, fp.descricao, 
-v.desconto_geral, v.valor_total, v.nome_cliente, 
+SELECT v.cod_venda, v.status_venda, fp.descricao,
+v.desconto_geral, v.valor_total, v.nome_cliente,
 v.nome_vendedor, v.data_hora, cg.cod_caixa, cg.descricao AS titulo_caixa
 FROM vendas v
-JOIN formas_pagamento fp
-ON v.forma_paga = fp.cod_pagamento
-JOIN sessoes_caixa sc 
-ON v.cod_sessao = sc.cod_sessao
+LEFT JOIN formas_pagamento fp
+    ON v.forma_paga = fp.cod_pagamento
+JOIN sessoes_caixa sc
+    ON v.cod_sessao = sc.cod_sessao
 JOIN caixa_geral cg
-ON sc.cod_caixa = cg.cod_caixa;
+    ON sc.cod_caixa = cg.cod_caixa;
 
--- CREATE VIEW vendas_e_itens AS
--- SELECT v.cod_venda, iv.cod_item, iv.nome_produto, iv.preco_unitario, iv.quantidade, 
--- iv.quantidade * iv.preco_unitario AS subtotal
--- FROM vendas v
--- INNER JOIN itens_venda iv
--- ON v.cod_venda = iv.cod_venda;
-
--- SELECT * FROM vendas_e_itens;
-
+CREATE VIEW transacoes_caixa AS
+SELECT pv.forma_paga AS cod_pagamento, fp.tipo, pv.valor_pago, pv.cod_venda
+FROM pagamentos_venda pv
+JOIN formas_pagamento fp
+ON pv.forma_paga = fp.cod_pagamento;
 
 -- Stored Procedures
 
-CREATE PROCEDURE cadastrar_contas(
-    p_descricao VARCHAR(40)
-    p_tipo tipo_conta,
-    p_status status_ativo
-)
-LANGUAGE plpgsql
-AS $$
-BEGIN 
-    INSERT INTO (p_descricao,p_tipo,p_status)
-    VALUES  (descricao,tipo,status);
-END;
-$$;
-
-CREATE PROCEDURE cadastrar_recibos(
-    p_valor_extenso VARCHAR(50),
-    p_valor_numerico DECIMAL(10,2),
-    p_data_emissao TIMESTAMP,
-    p_recebido_de VARCHAR(150),
-    p_assunto_referente VARCHAR(150)
-)
-LANGUAGE plpgsql
-AS $$
-BEGIN   
-
-    INSERT INTO recibos(
-        valor_extenso,
-        valor_numerico,
-        data_emissao,
-        recebido_de,
-        assunto_referente
-    )
-    VALUES (
-        p_valor_extenso,
-        p_valor_numerico, 
-        p_data_emissao,
-        p_recebido_de,
-        p_assunto_referente
-    );
-END;
-$$;   
-
-CALL cadastrar_recibos(
-    'DOZE',
-    12,
-    '2026-11-19 01:15:00',
-    'ANALICIA SAMPAIO',
-    'BLUSA DE ALGODÃO'
-);
-
-
--- 1 - A SP cadastrar_funcionario recebe os parâmetros básicos do cadastro de um funcionário, verifica se já
---existe uma cadastro parao cpf informado nos parâmetros e ao ser finalizada,
--- retorna o id do funcionário, o que é útil para futuros feedbacks no sistema. 
 CREATE PROCEDURE cadastrar_funcionarios(
     IN p_nome VARCHAR(40),
     IN p_email d_email,
@@ -487,10 +433,7 @@ BEGIN
     END IF;
 END;
 $$;
-    
 
--- 2 - A SP cadastrar_cliente tem a função de realizar o registro de um cliente e retornar o seu id, a fim
--- de fornecer um feedback de finalização.
 CREATE PROCEDURE cadastrar_cliente(
     IN p_nome VARCHAR(40),
     IN p_email d_email,
@@ -509,45 +452,46 @@ CREATE PROCEDURE cadastrar_cliente(
 LANGUAGE plpgsql
 AS $$
 BEGIN
-
-    INSERT INTO clientes (
-        nome,
-        email,
-        celular,
-        cpf,
-        cnpj,
-        pessoa_fiscal,
-        logradouro,
-        bairro,
-        numero,
-        complemento,
-        cidade,
-        estado
-    )
-    VALUES (
-        p_nome,
-        p_email,
-        p_celular,
-        p_cpf,
-        p_cnpj,
-        p_pessoa_fiscal,
-        p_endereco,
-        p_bairro,
-        p_numero,
-        p_complemento,
-        p_cidade,
-        p_estado
-    )
-    RETURNING id_cliente INTO p_id_cliente;
-END; 
+    IF EXISTS(
+        SELECT 1
+        FROM clientes
+        WHERE (cpf = p_cpf OR cnpj = p_cnpj)
+    ) THEN
+        RAISE EXCEPTION 'Esse cliente já possui cadastro no sistema';
+    ELSE
+        INSERT INTO clientes (
+            nome,
+            email,
+            celular,
+            cpf,
+            cnpj,
+            pessoa_fiscal,
+            logradouro,
+            bairro,
+            numero,
+            complemento,
+            cidade,
+            estado
+        )
+        VALUES (
+            p_nome,
+            p_email,
+            p_celular,
+            p_cpf,
+            p_cnpj,
+            p_pessoa_fiscal,
+            p_endereco,
+            p_bairro,
+            p_numero,
+            p_complemento,
+            p_cidade,
+            p_estado
+        )
+        RETURNING id_cliente INTO p_id_cliente;
+    END IF;
+END;
 $$;
 
--- 3 - A SP cadastrar_produtos recebe os parâmetros básicos de um produto e realiza o seu cadastro,
--- considerando o cálculo de campos como o valor de custo de acordo com o preço de compra e o custo em porcentagem 
--- e o valor de venda, que é calculado a partir do valor de custo e o lucro declarado no cadastro. Além disso,
--- a procedure preenche os campos de descricao_unidade, descricao_grupo e descricao_marca, que foram criados
--- para preservar os dados de suas respectivas FK (cod_unidade, cod_grupo e cod_marca). Assim, mesmo que um desses
--- seja excluído de sua tabela original, o cadastro do produto não sofre perdas de dados. 
 CREATE PROCEDURE cadastrar_produtos(
     p_descricao VARCHAR(150),
     p_cod_barras_caixa VARCHAR(20),
@@ -569,10 +513,12 @@ CREATE PROCEDURE cadastrar_produtos(
     p_descricao_unidade VARCHAR(5),
     p_descricao_marca VARCHAR(25),
     p_descricao_grupo VARCHAR(25),
+    p_nome_fornecedor VARCHAR(40),
     p_status status_ativo,
     p_cod_unidade INTEGER,
-    p_cod_marca INTEGER, 
-    p_cod_grupo INTEGER
+    p_cod_marca INTEGER,
+    p_cod_grupo INTEGER,
+    p_id_fornecedor INTEGER
 )
 LANGUAGE plpgsql
 AS $$
@@ -586,13 +532,10 @@ BEGIN
     SELECT nome INTO v_descricao_unidade FROM unidades WHERE cod_unidade = p_cod_unidade;
     SELECT nome INTO v_descricao_grupo FROM grupos WHERE cod_grupo = p_cod_grupo;
     SELECT nome INTO v_descricao_marca FROM marcas WHERE cod_marca = p_cod_marca;
-
     v_preco_custo := p_custo / 100;
     v_preco_custo := (p_preco_compra * v_preco_custo) + p_preco_compra;
-
     v_preco_venda := p_lucro / 100;
     v_preco_venda := (v_preco_custo * v_preco_venda) + v_preco_custo;
-
     INSERT INTO produtos(
         descricao,
         cod_barras_caixa,
@@ -614,10 +557,12 @@ BEGIN
         descricao_unidade,
         descricao_marca,
         descricao_grupo,
+        nome_fornecedor,
         status,
         cod_unidade,
-        cod_marca, 
-        cod_grupo
+        cod_marca,
+        cod_grupo,
+        id_fornecedor
     )
     VALUES (
         p_descricao,
@@ -640,78 +585,237 @@ BEGIN
         v_descricao_unidade,
         v_descricao_marca,
         v_descricao_grupo,
+        p_nome_fornecedor,
         p_status,
         p_cod_unidade,
-        p_cod_marca, 
-        p_cod_grupo
+        p_cod_marca,
+        p_cod_grupo,
+        p_id_fornecedor
     );
 END;
 $$;
 
--- 4 - A procedure iniciar_sessao_caixa refere-se ao procedimento de abrir uma nova sessão de um caixa. Essa operação é
--- feita normalmente por um perfil do tipo Operador e uma nova sessão só poderá ser iniciada caso não exista nenhuma venda
--- com status em aberto atrelada à sessão atual, de acordo com as regras de negócio. 
 CREATE PROCEDURE iniciar_sessao_caixa(
     p_data_abertura TIMESTAMP,
-    p_data_fechamento TIMESTAMP,
     p_valor_abertura DECIMAL(10,2),
-    p_valor_fechamento_declarado DECIMAL(10,2),
-    p_valor_fechamento_calculado DECIMAL(10,2),
-    p_diferenca DECIMAL(10,2),
-    p_status_sessao status_sessao,
     p_id_operador INTEGER,
-    p_cod_caixa INTEGER   
+    p_cod_caixa INTEGER
 )
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    -- IDENTIFICAR VENDA EM ABERTO
     IF EXISTS (
-        SELECT 1 
-        FROM sessoes_caixa sc, vendas v 
-        WHERE sc.cod_caixa = p_cod_caixa 
+        SELECT 1
+        FROM sessoes_caixa sc, vendas v
+        WHERE sc.cod_caixa = p_cod_caixa
         AND v.cod_sessao = sc.cod_sessao
         AND sc.status_sessao = 'ABERTO'
         AND v.status_venda = 'EM ABERTO'
     ) THEN
         RAISE EXCEPTION 'Não é possível criar uma nova sessão, pois há uma venda EM ABERTO no caixa atual';
+    ELSIF EXISTS(
+        SELECT 1
+        FROM sessoes_caixa
+        WHERE status_sessao = 'ABERTO'
+        AND p_cod_caixa = cod_caixa
+    ) THEN
+        RAISE EXCEPTION 'Não é possível criar uma nova sessão, pois há uma sessão aberta';
     ELSE
         INSERT INTO sessoes_caixa (
             data_abertura,
-            data_fechamento,
             valor_abertura,
-            valor_fechamento_declarado,
-            valor_fechamento_calculado,
-            diferenca,
-            status_sessao,
+            valor_atual,
             id_operador,
-            cod_caixa  
+            cod_caixa
         )
         VALUES (
             p_data_abertura,
-            p_data_fechamento,
             p_valor_abertura,
-            p_valor_fechamento_declarado,
-            p_valor_fechamento_calculado,
-            p_diferenca,
-            p_status_sessao,
+            p_valor_abertura,
             p_id_operador,
-            p_cod_caixa  
+            p_cod_caixa
         );
-    END IF;  
+    END IF;
 END;
 $$;
 
+CREATE PROCEDURE sangria_caixa(
+    p_valor DECIMAL(10,2),
+    p_descricao VARCHAR(30),
+    p_cod_plano_conta INTEGER,
+    p_cod_sessao_caixa INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF EXISTS(
+        SELECT 1 FROM sessoes_caixa WHERE cod_sessao = p_cod_sessao_caixa AND status_sessao = 'ABERTO'
+    ) THEN
+        IF p_valor > 0 THEN
+            UPDATE sessoes_caixa
+            SET valor_atual = valor_atual - p_valor
+            WHERE cod_sessao = p_cod_sessao_caixa;
+        ELSE
+            RAISE EXCEPTION 'Não são permitidos valores negativos na sangria';
+        END IF;
+            IF FOUND THEN
+                INSERT INTO movimentacoes_caixa(
+                    valor,
+                    descricao,
+                    cod_plano_conta,
+                    cod_sessao_caixa
+                )
+                VALUES(
+                    p_valor,
+                    p_descricao,
+                    p_cod_plano_conta,
+                    p_cod_sessao_caixa
+                );
+            ELSE
+                RAISE EXCEPTION 'Não foi possível registrar a movimentação pois a sangria não foi efetuada.';
+            END if;
+    ELSE
+        RAISE EXCEPTION 'A sessão informada não existe ou não se encontra aberto';
+    END IF;
+END;
+$$;
 
--- FUNCTIONS
+CREATE PROCEDURE suprimento_caixa(
+    p_valor DECIMAL(10,2),
+    p_descricao VARCHAR(30),
+    p_cod_plano_conta INTEGER,
+    p_cod_sessao_caixa INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF EXISTS(
+        SELECT 1 FROM sessoes_caixa WHERE cod_sessao = p_cod_sessao_caixa AND status_sessao = 'ABERTO'
+    ) THEN
+        IF p_valor > 0 THEN
+            UPDATE sessoes_caixa
+            SET valor_atual = valor_atual + p_valor
+            WHERE cod_sessao = p_cod_sessao_caixa;
+        ELSE
+            RAISE EXCEPTION 'Não são permitidos valores negativos no suprimento';
+        END IF;
+            IF FOUND THEN
+                INSERT INTO movimentacoes_caixa(
+                    valor,
+                    descricao,
+                    cod_plano_conta,
+                    cod_sessao_caixa
+                )
+                VALUES(
+                    p_valor,
+                    p_descricao,
+                    p_cod_plano_conta,
+                    p_cod_sessao_caixa
+                );
+            ELSE
+                RAISE EXCEPTION 'Não foi possível registrar a movimentação pois o suprimento não foi efetuado.';
+            END if;
+    ELSE
+        RAISE EXCEPTION 'A sessão informada não existe ou não se encontra aberto';
+    END IF;
+END;
+$$;
 
--- 1 - A function calc_comissao_vendedor realiza o cálculo das comissões de um vendedor numa respectiva venda
+CREATE PROCEDURE registrar_orcamento(
+    p_data_hora TIMESTAMP,
+    p_cpf_cliente d_cpf,
+    p_cnpj_cliente d_cnpj,
+    p_logradouro VARCHAR(100),
+    p_bairro VARCHAR (25),
+    p_numero INTEGER,
+    p_complemento VARCHAR(40),
+    p_cidade VARCHAR(40),
+    p_estado CHAR(2),
+    p_celular d_celular,
+    p_telefone_fixo d_telefone_fixo,
+    p_valor_total DECIMAL(10,2),
+    p_forma_paga INTEGER,
+    p_id_vendedor INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    INSERT INTO orcamentos(
+        data_hora,
+        cpf_cliente,
+        cnpj_cliente,
+        logradouro,
+        bairro,
+        numero,
+        complemento,
+        cidade,
+        estado,
+        celular,
+        telefone_fixo,
+        valor_total,
+        forma_paga,
+        id_vendedor
+    )
+    VALUES(
+        p_data_hora,
+        p_cpf_cliente,
+        p_cnpj_cliente,
+        p_logradouro,
+        p_bairro,
+        p_numero,
+        p_complemento,
+        p_cidade,
+        p_estado,
+        p_celular,
+        p_telefone_fixo,
+        p_valor_total,
+        p_forma_paga,
+        p_id_vendedor
+    );
+END;
+$$;
+
+CREATE PROCEDURE registrar_itens_orcamento(
+    p_nome_produto VARCHAR(150),
+    p_preco_unitario DECIMAL(10,2),
+    p_quantidade INTEGER,
+    p_desconto_item DECIMAL(5,2),
+    p_subtotal DECIMAL(10,2),
+    p_cod_produto INTEGER,
+    p_cod_orcamento INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    INSERT INTO itens_orcamento(
+        nome_produto,
+        preco_unitario,
+        quantidade,
+        desconto_item,
+        subtotal,
+        cod_produto,
+        cod_orcamento
+    )
+    VALUES(
+        p_nome_produto,
+        p_preco_unitario,
+        p_quantidade,
+        p_desconto_item,
+        p_subtotal,
+        p_cod_produto,
+        p_cod_orcamento
+    );
+END;
+$$;
+
+-- Functions
+
 CREATE FUNCTION calc_comissao_vendedor(
     p_cod_venda INTEGER,
     p_id_vendedor INTEGER
 )
 RETURNS DECIMAL (10,2)
-LANGUAGE plpgsql    
+LANGUAGE plpgsql
 AS $$
 DECLARE
     v_comissao_vendedor INTEGER;
@@ -722,39 +826,162 @@ BEGIN
     SELECT valor_total INTO v_valor_venda FROM vendas WHERE cod_venda = p_cod_venda;
     v_comissao_final := v_valor_venda * (v_comissao_vendedor / 100.0);
     RETURN v_comissao_final;
-
 END;
 $$;
-
--- 2 - Essa function tem como objetivo calcular o subtotal de um item_venda, considerando seu preço unitário e eventuais
--- descontos em cada item
-
-CREATE FUNCTION calc_subtotal(
-    p_cod_item INTEGER
+CREATE FUNCTION f_calc_desconto_geral(
+    p_cod_venda INTEGER
 )
-RETURNS DECIMAL(10,2)
-LANGUAGE plpgsql    
+RETURNS DECIMAL(5,2)
+LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_quantidade INTEGER;
-    v_preco_unitario DECIMAL(10,2);
-    v_desconto_item DECIMAL(10,2);
-    v_subtotal DECIMAL (10,2);
-    v_desconto_aplicado DECIMAL(10,2);
+    v_desconto_total DECIMAL(5,2);
 BEGIN
-    SELECT quantidade INTO v_quantidade FROM itens_venda WHERE cod_item = p_cod_item;
-    SELECT preco_unitario INTO v_preco_unitario FROM itens_venda WHERE cod_item = p_cod_item;
-    SELECT desconto_item INTO  v_desconto_item FROM itens_venda WHERE cod_item = p_cod_item;
-
-    v_desconto_aplicado := v_preco_unitario - ((v_desconto_item / 100.0) * v_preco_unitario );
-    v_subtotal := v_desconto_aplicado * v_quantidade;
-
-    RETURN v_subtotal;
+    SELECT COALESCE(SUM(desconto_item * quantidade),0) INTO v_desconto_total FROM itens_venda WHERE cod_venda = p_cod_venda;
+    RETURN v_desconto_total;
+END;
+$$;
+CREATE FUNCTION f_calc_valor_total(
+    p_cod_venda INTEGER
+)
+RETURNS DECIMAL(10,2)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_total_venda DECIMAL(10,2);
+BEGIN
+    SELECT SUM(subtotal) INTO v_total_venda FROM itens_venda WHERE cod_venda = p_cod_venda;
+    RETURN v_total_venda;
+END;
+$$;
+CREATE FUNCTION f_total_forma_pagamento(
+    p_forma_pagamento INTEGER,
+    p_cod_sessao INTEGER
+)
+RETURNS DECIMAL (10,2)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_valor_total DECIMAL(10,2);
+BEGIN
+    SELECT COALESCE(SUM(pv.valor_pago),0)
+    INTO v_valor_total
+    FROM pagamentos_venda pv, vendas v
+    WHERE pv.forma_paga = p_forma_pagamento
+    AND v.cod_venda = pv.cod_venda
+    AND v.cod_sessao = p_cod_sessao
+    AND v.status_venda = 'FECHADA';
+    RETURN v_valor_total;
 END;
 $$;
 
+CREATE FUNCTION f_procura_pagamento(
+    p_forma_paga tipo_pagamento
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_cod_pagamento INTEGER;
+BEGIN
+    SELECT cod_pagamento
+    INTO v_cod_pagamento
+    FROM formas_pagamento
+    WHERE tipo = p_forma_paga;
+    IF FOUND THEN
+        RETURN v_cod_pagamento;
+    ELSE
+        RAISE EXCEPTION 'Esse tipo de pagamento está incorreto ou não existe no sistema';
+    END IF;
+END;
+$$;
 
--- TRIGGERS
+CREATE FUNCTION f_calc_diferenca_sessao(
+    p_cod_sessao INTEGER
+)
+RETURNS DECIMAL (10,2)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_abertura DECIMAL(10,2);
+    v_total_dinheiro DECIMAL(10,2);
+    v_fechamento_declarado DECIMAL(10,2);
+    v_diferenca DECIMAL(10,2);
+    v_cod_forma_pagamento INTEGER;
+BEGIN
+    v_cod_forma_pagamento := f_procura_pagamento('DINHEIRO');
+    v_total_dinheiro := f_total_forma_pagamento(v_cod_forma_pagamento,p_cod_sessao);
+    SELECT valor_abertura, valor_fechamento_declarado
+    INTO v_abertura, v_fechamento_declarado
+    FROM sessoes_caixa
+    WHERE cod_sessao = p_cod_sessao;
+    v_diferenca := v_abertura + v_total_dinheiro - v_fechamento_declarado;
+    RETURN v_diferenca;
+END;
+$$;
 
+-- Triggers
 
+CREATE FUNCTION f_calc_subtotal()
+RETURNS TRIGGER
+AS $$
+DECLARE
+     v_subtotal DECIMAL(10,2);
+BEGIN
+    v_subtotal := (NEW.preco_unitario - NEW.desconto_item) * NEW.quantidade;
+    NEW.subtotal := v_subtotal;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER tg_atualizar_subtotal
+BEFORE INSERT OR UPDATE ON itens_venda
+FOR EACH ROW
+EXECUTE FUNCTION f_calc_subtotal();
+CREATE FUNCTION f_atualizar_estoque()
+RETURNS TRIGGER
+AS $$
+DECLARE
+     v_qtd_atual INTEGER;
+     v_status_venda VARCHAR(9);
+BEGIN
+    SELECT status_venda
+    INTO v_status_venda
+    FROM vendas v
+    WHERE NEW.cod_venda = v.cod_venda;
+    IF v_status_venda IN ('CANCELADA','EM ABERTO')
+    THEN
+       RAISE EXCEPTION 'A VENDA ESTÁ EM ABERTO OU CANCELADA';
+    ELSE
+      SELECT estoque_atual
+      INTO v_qtd_atual
+      FROM produtos p
+      WHERE NEW.cod_produto = p.cod_produto;
+      UPDATE produtos p
+      SET estoque_atual = v_qtd_atual - NEW.quantidade
+      WHERE NEW.cod_produto = p.cod_produto;
+      RETURN NEW;
+    END IF;
+END;
+$$ LANGUAGE plpgsql;
 
+CREATE TRIGGER tg_atualizar_estoque
+AFTER INSERT ON itens_venda
+FOR EACH ROW
+EXECUTE FUNCTION f_atualizar_estoque();
+
+-- Users | Roles
+
+CREATE USER admin WITH PASSWORD 'said_admin1';
+CREATE USER operador WITH PASSWORD 'said_op1';
+GRANT CONNECT ON DATABASE said_db TO admin, operador;
+GRANT USAGE ON SCHEMA public TO admin, operador;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO admin;
+REVOKE DELETE ON formas_pagamento FROM admin;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO admin;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO admin;
+GRANT SELECT ON produtos, formas_pagamento, clientes, recibos TO operador;
+GRANT INSERT ON vendas, itens_venda, clientes, recibos TO operador;
+GRANT UPDATE ON sessoes_caixa TO operador;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO operador;
+GRANT EXECUTE ON ALL ROUTINES IN SCHEMA public TO operador;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO operador;
